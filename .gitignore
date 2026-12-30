@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env*
+*.sqlite*
+*.db*
+*.json
+*.jsonl
+*.log
+*.zip
+.guide-learning/
+dashboard/
+learning-*.html
+.DS_Store
+Thumbs.db

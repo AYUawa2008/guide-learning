@@ -1,0 +1,152 @@
+<div id="gl-root">
+<h3></h3>
+<div class="text-small gl-pin"></div>
+<div class="viz-controls">
+<select class="form-select" aria-label="图谱层级"><option value="global">全局路线</option><option value="chapter">章节图谱</option><option value="day">每日记录</option></select>
+<select class="form-select" aria-label="章节"></select>
+</div>
+<div class="viz-row">
+<button class="btn" aria-label="缩小">−</button><output class="tabular-nums"></output><button class="btn" aria-label="放大">＋</button>
+<button class="btn">折叠插问</button><button class="btn">定位当前</button>
+</div>
+<svg width="100%" height="360" aria-label="知识图谱"></svg>
+<select class="form-select" aria-label="查看节点"></select>
+<div aria-live="polite" class="gl-note"></div>
+</div>
+<style>
+#gl-root svg{display:block;touch-action:none;user-select:none;cursor:grab;overflow:hidden}
+#gl-root g[data-id]{cursor:move}
+#gl-root text{fill:var(--foreground);font-size:13px;text-anchor:middle}
+#gl-root .gl-note,#gl-root .gl-pin{overflow-wrap:anywhere;margin:6px 0}
+</style>
+<script>
+(()=>{
+const root=document.getElementById('gl-root'),svg=root.querySelector('svg')
+const data=__LESSON__
+const [view,chapter,pick]=root.querySelectorAll('select'),[minus,plus,fold,locate]=root.querySelectorAll('button')
+const current=data.nodes.find(n=>n.id===data.focus)
+const colors={here:'blue',later:'muted-foreground',open:'red',done:'green',extra:'orange',opt:'purple'}
+root.querySelector('h3').textContent=data.course
+root.querySelector('.gl-pin').textContent='续讲 · '+current.id+' '+current.title+'　'+data.point
+view.options[2].textContent=data.day+' 记录'
+data.groups.forEach(n=>chapter.add(new Option(n.title,n.group)))
+let s={mode:data.mode,group:current.group,id:'',open:true,z:1,x:0,y:0,offset:{}}
+let list=[],positions=new Map(),drag=null
+function save(){
+ const privateContent=Object.keys(s.offset).length>70?{...s,offset:{}}:s
+ window.openai?.setWidgetState?.({privateContent,modelContent:{course:data.course,revision:data.revision,view:s.mode,node:s.id}})?.catch(()=>{})
+}
+function build(){
+ view.value=s.mode;chapter.value=String(s.group)
+ chapter.hidden=s.mode!=='chapter'
+ list=s.mode==='global'?data.groups:s.mode==='day'?data.daily:data.nodes.filter(n=>n.group===s.group&&(s.open||!n.parent))
+ fold.hidden=s.mode!=='chapter'||!data.nodes.some(n=>n.group===s.group&&n.parent)
+ fold.textContent=s.open?'折叠插问':'展开插问';fold.setAttribute('aria-expanded',s.open)
+ if(!list.some(n=>n.id===s.id)){
+ const target=s.mode==='global'?'g'+current.group:s.mode==='day'?list.at(-1)?.id:current.id
+ s.id=list.find(n=>n.id===target)?.id||list[0]?.id||''
+ }
+ pick.replaceChildren()
+ for(const n of list)pick.add(new Option((s.mode==='chapter'?n.id+' · ':'')+n.title+' · '+n.state,n.id))
+ pick.hidden=!list.length
+ const layers=[],depth=new Map(),w=svg.clientWidth
+ for(const n of list){
+ let rank=0
+ for(const k of n.deps)if(depth.has(k))rank=Math.max(rank,depth.get(k)+1)
+ depth.set(n.id,rank);(layers[rank]??=[]).push(n)
+ }
+ positions.clear()
+ layers.forEach((layer,j)=>layer.forEach((n,i)=>{
+ const delta=s.offset[n.id]||[0,0]
+ positions.set(n.id,[(i-(layer.length-1)/2)*Math.min(180,w/2)+delta[0],(j-(layers.length-1)/2)*87+delta[1]])
+ }))
+}
+function frame(){
+ const pts=[...positions.values()]
+ if(!pts.length)return
+ const h=Math.max(...pts.map(p=>p[1]))-Math.min(...pts.map(p=>p[1]))+70
+ const w=Math.max(...pts.map(p=>p[0]))-Math.min(...pts.map(p=>p[0]))+Math.min(166,svg.clientWidth/2)
+ const fit=Math.min(1,350/h,svg.clientWidth/w)
+ if(fit>=.72)s.z=fit
+ else center()
+}
+function center(){
+ const [a,b]=positions.get(s.id)||[0,0]
+ s.x=-a*s.z;s.y=-b*s.z
+}
+function element(p,type,attrs){
+ const el=document.createElementNS(svg.namespaceURI,type)
+ for(const [key,val] of Object.entries(attrs))el.setAttribute(key,val)
+ p.append(el);return el
+}
+function draw(){
+ const w=svg.clientWidth,width=Math.min(158,w/2-12)
+ svg.replaceChildren()
+ const g=element(svg,'g',{transform:'translate('+(w/2+s.x)+' '+(180+s.y)+') scale('+s.z+')'})
+ for(const n of list)for(const k of n.deps){
+ if(!positions.has(k))continue
+ const [x1,y1]=positions.get(k),[x2,y2]=positions.get(n.id)
+ element(g,'line',{x1,y1,x2,y2,stroke:n.parent?'var(--orange)':'var(--viz-series-1)','stroke-width':2,'stroke-dasharray':n.parent?'6 4':'none'})
+ }
+ for(const n of list){
+ const node=element(g,'g',{'data-id':n.id,transform:'translate('+positions.get(n.id).join(' ')+')'})
+ const color='var(--'+colors[n.color]+')'
+ element(node,'rect',{x:-width/2,y:-30,width,height:60,rx:11,stroke:color,'stroke-width':s.id===n.id?3:1,fill:'color-mix(in srgb,'+color+' 10%,var(--background))'})
+ const label=s.mode==='global'?n.title.split(' › ').at(-1):n.title
+ const limit=Math.max(5,Math.floor((width-12)/14))
+ const shorten=t=>Array.from(t).length>limit?Array.from(t).slice(0,limit-1).join('')+'…':t
+ element(node,'title',{}).textContent=n.title+' · '+n.state
+ element(node,'text',{y:-6}).textContent=shorten((n.id===s.id?'● ':'')+n.state)
+ element(node,'text',{y:15,'font-weight':500}).textContent=shorten(label)
+ }
+ pick.value=s.id
+ const n=list.find(i=>i.id===s.id)
+ root.querySelector('.gl-note').textContent=n?n.title+' · '+n.state+'　'+n.note+(s.mode==='chapter'&&!n.parent&&n.deps.length?'　前置 '+n.deps.join('、'):''):'当天没有学习记录'
+ root.querySelector('output').textContent=Math.round(s.z*100)+'%'
+}
+function change(mode,group,id=''){
+ Object.assign(s,{mode,group,id,x:0,y:0,z:1});build()
+ frame()
+ draw();save()
+}
+view.onchange=()=>change(view.value,s.group)
+chapter.onchange=()=>change('chapter',Number(chapter.value))
+pick.onchange=()=>{s.id=pick.value;center();draw();save()}
+locate.onclick=()=>{s.open=true;change('chapter',current.group,current.id);center();draw();save()}
+fold.onclick=()=>{s.open=!s.open;change(s.mode,s.group,s.id)}
+function zoom(r){
+ const next=Math.min(3,Math.max(.15,s.z*r))
+ s.x*=next/s.z;s.y*=next/s.z;s.z=next;draw();save()
+}
+minus.onclick=()=>zoom(.8);plus.onclick=()=>zoom(1.25)
+svg.onwheel=e=>{e.preventDefault();zoom(Math.exp(-e.deltaY*.001))}
+svg.onpointerdown=e=>{
+ if(drag)return
+ const id=e.target.closest('[data-id]')?.dataset.id
+ drag={id,p:e.pointerId,x:e.clientX,y:e.clientY};svg.setPointerCapture(e.pointerId)
+ if(id)s.id=id;draw()
+}
+svg.onpointermove=e=>{
+ if(drag?.p!==e.pointerId)return
+ const dx=e.clientX-drag.x,dy=e.clientY-drag.y
+ if(!drag.id){s.x+=dx;s.y+=dy}
+ else{
+ const a=s.offset[drag.id]??=[0,0],b=positions.get(drag.id)
+ a[0]+=dx/s.z;a[1]+=dy/s.z;b[0]+=dx/s.z;b[1]+=dy/s.z
+ }
+ drag.x=e.clientX;drag.y=e.clientY;draw()
+}
+svg.onpointerup=svg.onpointercancel=e=>{if(drag?.p===e.pointerId){drag=null;save()}}
+function restore(state){
+ const v=state?.privateContent
+ const valid=v&&['chapter','global','day'].includes(v.mode)&&data.groups[v.group]&&v.z>0&&v.offset
+ if(valid)s=v
+ build()
+ if(!valid)frame()
+ draw()
+}
+window.addEventListener('openai:set_globals',e=>restore(e.detail.globals.widgetState))
+restore(window.openai?.widgetState)
+new ResizeObserver(()=>{build();draw()}).observe(svg)
+})()
+</script>
